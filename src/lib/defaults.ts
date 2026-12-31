@@ -118,6 +118,8 @@ export const DEFAULT_GITHUB_CONFIG: GitHubSyncConfig = {
   branch: 'main',
   path: 'fitness-data.json',
   rememberToken: false,
+  autoSync: true,
+  agentEnabled: true,
 };
 
 export function createEmptyDailyState(

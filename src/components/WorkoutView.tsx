@@ -47,6 +47,8 @@ interface WorkoutViewProps {
   onSwitchSplit: (split: SplitKey) => void;
   onAdjustWeight: (exerciseId: string, deltaKg: number) => void;
   onToggleSet: (exerciseId: string, setIndex: number) => void;
+  onCheckNextSet: () => void;
+  onCompleteExerciseSets: (exerciseId: string) => void;
   onSaveExercise: (exercise: Omit<ExerciseItem, 'id'>, existingId?: string) => void;
   onDeleteExercise: (exerciseId: string) => void;
   onUpdateCardio: (patch: Partial<CardioSession>) => void;
@@ -78,6 +80,8 @@ export function WorkoutView({
   onSwitchSplit,
   onAdjustWeight,
   onToggleSet,
+  onCheckNextSet,
+  onCompleteExerciseSets,
   onSaveExercise,
   onDeleteExercise,
   onUpdateCardio,
@@ -129,8 +133,8 @@ export function WorkoutView({
         onGoToWeight={onGoToWeight}
       />
 
-      {/* Split Switcher + Add Exercise Control Row */}
-      <div className="flex items-center justify-between gap-2">
+      {/* Split Switcher + Quick Next-Set & Add Exercise Control Row */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div
           role="tablist"
           aria-label="训练部位切换"
@@ -147,6 +151,7 @@ export function WorkoutView({
                 }}
                 type="button"
                 role="tab"
+                data-agent-action={`split-${split}`}
                 aria-selected={selected}
                 tabIndex={selected ? 0 : -1}
                 onClick={() => onSwitchSplit(split)}
@@ -162,13 +167,26 @@ export function WorkoutView({
           })}
         </div>
 
-        <button
-          type="button"
-          onClick={() => setModalState({ open: true, mode: 'create', target: null })}
-          className="min-h-11 shrink-0 rounded-xl border border-[var(--ink-border-strong)] bg-[var(--paper-card)] px-3.5 text-xs font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--paper-hover)] active:scale-[0.98] sm:text-sm"
-        >
-          + 新增动作
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {!completion.allSetsDone && exercises.length > 0 && (
+            <button
+              type="button"
+              onClick={onCheckNextSet}
+              data-agent-action="check-next-set"
+              className="seal-carved min-h-11 rounded-xl px-3.5 text-xs font-semibold transition-opacity hover:opacity-95 active:scale-[0.97] sm:text-sm"
+            >
+              下一组
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setModalState({ open: true, mode: 'create', target: null })}
+            data-agent-action="add-exercise"
+            className="min-h-11 rounded-xl border border-[var(--ink-border-strong)] bg-[var(--paper-card)] px-3 text-xs font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--paper-hover)] active:scale-[0.98] sm:px-3.5 sm:text-sm"
+          >
+            + 动作
+          </button>
+        </div>
       </div>
 
       {/* Built-in Rest Timer */}
@@ -183,7 +201,7 @@ export function WorkoutView({
             onClick={() => setModalState({ open: true, mode: 'create', target: null })}
             className="seal-carved min-h-11 rounded-xl px-4 text-sm font-medium"
           >
-            + 新增动作
+            + 动作
           </button>
         </div>
       ) : (
@@ -198,11 +216,12 @@ export function WorkoutView({
             return (
               <article
                 key={exercise.id}
+                data-agent-exercise={exercise.id}
                 className={`xuan-card flex flex-col justify-between px-3.5 py-3.5 transition-colors sm:px-4 ${
                   isComplete ? 'border-[var(--malachite)]/40' : ''
                 }`}
               >
-                {/* Top row: Exercise name + sets×reps + edit/delete */}
+                {/* Top row: Exercise name + sets×reps + quick full-stamp / edit / delete */}
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <h2 className="m-0 text-base font-semibold text-[var(--ink-primary)]">
@@ -219,7 +238,19 @@ export function WorkoutView({
                     )}
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1">
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => onCompleteExerciseSets(exercise.id)}
+                      aria-label={`${isComplete ? '清空' : '全印'} ${exercise.name}`}
+                      className={`min-h-9 rounded-lg px-2 text-xs font-medium transition-colors ${
+                        isComplete
+                          ? 'text-[var(--malachite)] hover:bg-[var(--malachite-soft)]'
+                          : 'text-[var(--cinnabar)] hover:bg-[var(--cinnabar-soft)]'
+                      }`}
+                    >
+                      {isComplete ? '重置' : '全印'}
+                    </button>
                     <button
                       type="button"
                       onClick={() =>
@@ -279,6 +310,7 @@ export function WorkoutView({
                       <button
                         key={`${exercise.id}-set-${setIdx + 1}`}
                         type="button"
+                        data-agent-set={`${exercise.id}:${setIdx}`}
                         aria-pressed={checked}
                         onClick={() => onToggleSet(exercise.id, setIdx)}
                         className={`flex min-h-12 flex-col items-center justify-center rounded-xl border px-2 py-1.5 transition-all active:scale-[0.96] ${
@@ -320,6 +352,7 @@ export function WorkoutView({
 
           <button
             type="button"
+            data-agent-action="toggle-cardio"
             aria-pressed={dailyState.cardio.completed}
             onClick={() => onUpdateCardio({ completed: !dailyState.cardio.completed })}
             className={`min-h-10 rounded-xl border px-4 text-xs font-semibold transition-all active:scale-95 ${
@@ -421,6 +454,7 @@ export function WorkoutView({
           type="button"
           disabled={isSyncing}
           onClick={onSaveTodayWorkout}
+          data-agent-action="save-workout"
           className="seal-carved min-h-12 shrink-0 rounded-xl px-5 text-sm font-semibold transition-opacity hover:opacity-95 active:scale-[0.98] disabled:opacity-60"
         >
           {isSyncing

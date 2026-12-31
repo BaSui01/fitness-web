@@ -110,6 +110,8 @@ export interface GitHubSyncConfig {
   branch: string;
   path: string;
   rememberToken: boolean;
+  autoSync: boolean;
+  agentEnabled: boolean;
 }
 
 export type SyncStatus = 'local' | 'syncing' | 'synced' | 'dirty' | 'error';

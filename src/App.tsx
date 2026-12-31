@@ -8,6 +8,12 @@ import { ToastRegion } from './components/ToastRegion';
 import { TopBar } from './components/TopBar';
 import { WorkoutView } from './components/WorkoutView';
 import {
+  AGENT_TOOL_DESCRIPTORS,
+  mountAgentBridge,
+  parseAgentUrlAction,
+  type FitnessAgentBridge,
+} from './lib/agentBridge';
+import {
   getBeijingClockDisplay,
   getBeijingTimeHHMM,
   getBeijingTimestamp,
@@ -16,6 +22,7 @@ import { playRestCompleteChime } from './lib/chime';
 import { launchGuofengConfetti } from './lib/confetti';
 import {
   computeWorkoutCompletion,
+  PRESET_MEALS,
   resolveDailyWorkoutState,
   SPLIT_META,
 } from './lib/defaults';
@@ -106,7 +113,6 @@ export default function App() {
     setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
-  // Auto-dismiss toasts after 3.6s unless user hovers/focuses toast region
   useEffect(() => {
     if (toasts.length === 0) return;
     const interval = window.setInterval(() => {
@@ -116,7 +122,6 @@ export default function App() {
     return () => window.clearInterval(interval);
   }, [toasts.length]);
 
-  // Live Beijing clock ticker (1s)
   useEffect(() => {
     const timer = window.setInterval(() => {
       setClock(getBeijingClockDisplay());
@@ -124,7 +129,6 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, []);
 
-  // Rest timer countdown ticker (high accuracy via deadline timestamp)
   useEffect(() => {
     if (!timerRunning) return;
     const id = window.setInterval(() => {
@@ -135,7 +139,7 @@ export default function App() {
         timerDeadlineRef.current = null;
         setTimerRunning(false);
         playRestCompleteChime();
-        pushToast('调息完成，可开启下一组修练', 'success');
+        pushToast('调息完成', 'success');
       }
     }, 200);
     return () => window.clearInterval(id);
@@ -159,12 +163,12 @@ export default function App() {
           saveLastSyncBeijing(nowBj);
           setSyncStatus('synced');
           if (res.initialized) {
-            pushToast('云端首次同步，已自动初始化 fitness-data.json', 'success');
+            pushToast('已初始化 fitness-data.json', 'success');
           }
         })
         .catch((err) => {
           setSyncStatus('error');
-          const msg = err instanceof Error ? err.message : '自动同步失败，已使用本地数据';
+          const msg = err instanceof Error ? err.message : '自动同步失败';
           pushToast(msg, 'warning');
         });
     }
@@ -193,7 +197,7 @@ export default function App() {
       const tk = (overrideToken ?? token).trim();
       if (!tk) {
         setSyncStatus('local');
-        pushToast('当前为本地模式，请在「历次卷宗」中配置 PAT 以同步云端。', 'info');
+        pushToast('请先填写 PAT 连接云端', 'info');
         return false;
       }
 
@@ -209,18 +213,14 @@ export default function App() {
         saveLastSyncBeijing(nowBj);
         setSyncStatus('synced');
         pushToast(
-          result.initialized
-            ? '云端未检测到数据文件（404），已自动初始化 fitness-data.json'
-            : '已从 GitHub 私有库同步最新数据',
+          result.initialized ? '已初始化 fitness-data.json' : '云端已同步',
           'success',
         );
         return true;
       } catch (err) {
         setSyncStatus('error');
         const msg =
-          err instanceof GitHubApiError || err instanceof Error
-            ? err.message
-            : '拉取云端数据失败';
+          err instanceof GitHubApiError || err instanceof Error ? err.message : '拉取失败';
         pushToast(msg, 'error');
         return false;
       }
@@ -234,6 +234,7 @@ export default function App() {
       overrideConfig?: GitHubSyncConfig,
       overrideToken?: string,
       dataOverride?: FitnessData,
+      silent = false,
     ): Promise<boolean> => {
       const cfg = overrideConfig ?? ghConfig;
       const tk = (overrideToken ?? token).trim();
@@ -253,25 +254,34 @@ export default function App() {
         setLastSyncBeijing(nowBj);
         saveLastSyncBeijing(nowBj);
         setSyncStatus('synced');
-        pushToast(
-          result.retried
-            ? '检测到云端 SHA 冲突（409），已自动拉取最新 SHA 并重试推送成功'
-            : '已推送最新记录至 GitHub 私有库',
-          'success',
-        );
+        if (!silent) {
+          pushToast(
+            result.retried ? 'SHA 冲突已自动重试推送成功' : '已推送至云端',
+            'success',
+          );
+        }
         return true;
       } catch (err) {
         setSyncStatus('error');
         const msg =
-          err instanceof GitHubApiError || err instanceof Error
-            ? err.message
-            : '推送云端数据失败';
+          err instanceof GitHubApiError || err instanceof Error ? err.message : '推送失败';
         pushToast(msg, 'error');
         return false;
       }
     },
     [ghConfig, token, data, remoteSha, pushToast],
   );
+
+  // Debounced silent auto-sync when connected & autoSync is enabled
+  useEffect(() => {
+    if (isLocked || !ghConfig.autoSync || !token.trim() || syncStatus !== 'dirty') {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void handlePushCloud(ghConfig, token, data, true);
+    }, 2200);
+    return () => window.clearTimeout(timer);
+  }, [isLocked, ghConfig, token, syncStatus, data, handlePushCloud]);
 
   // Lock screen unlock handler
   const handleUnlockWithToken = useCallback(
@@ -298,9 +308,7 @@ export default function App() {
         setSyncStatus('synced');
         setIsLocked(false);
         pushToast(
-          result.initialized
-            ? '解锁成功，已自动在私有库初始化 fitness-data.json'
-            : '解锁成功，云端记录已同步',
+          result.initialized ? '解锁成功，已初始化云端文件' : '解锁成功，云端已同步',
           'success',
         );
       } catch (err) {
@@ -308,7 +316,7 @@ export default function App() {
         const msg =
           err instanceof GitHubApiError || err instanceof Error
             ? err.message
-            : '解锁失败，请检查 Token 权限与网络';
+            : '解锁失败，请检查令牌权限';
         setLockError(msg);
       }
     },
@@ -321,11 +329,10 @@ export default function App() {
     clearRememberedToken();
     setSyncStatus('local');
     setIsLocked(false);
-    pushToast('已进入本地模式，数据将自动保存于本机浏览器', 'info');
+    pushToast('已进入本地模式', 'info');
   }, [pushToast]);
 
   const handleLockApp = useCallback(() => {
-    const hadRemembered = ghConfig.rememberToken;
     setToken('');
     clearRememberedToken();
     setRemoteSha(null);
@@ -333,17 +340,13 @@ export default function App() {
     setSyncStatus('local');
     setLockError(null);
     setIsLocked(true);
-    pushToast(
-      hadRemembered ? '已锁定应用并清除内存与本机缓存 Token' : '已锁定应用并清除内存 Token',
-      'info',
-    );
-  }, [ghConfig.rememberToken, pushToast]);
+    pushToast('已锁定并清除 Token', 'info');
+  }, [pushToast]);
 
-  // TopBar sync button behavior
   const handleTopBarSync = useCallback(() => {
     if (!token.trim()) {
       setActiveTab('archive');
-      pushToast('当前为本地模式，请在下方填写 PAT 连接云端同步', 'info');
+      pushToast('请填写 PAT 连接云端', 'info');
       return;
     }
     if (syncStatus === 'dirty' || syncStatus === 'error') {
@@ -476,9 +479,10 @@ export default function App() {
   );
 
   const handleToggleSet = useCallback(
-    (exerciseId: string, setIndex: number) => {
+    (exerciseId: string, setIndex: number, explicitChecked?: boolean) => {
       const currentFlags = todayDailyState.completedSets[exerciseId] ?? [];
-      const nextChecked = !currentFlags[setIndex];
+      const nextChecked =
+        typeof explicitChecked === 'boolean' ? explicitChecked : !currentFlags[setIndex];
       const wasAllDone = workoutCompletion.allSetsDone;
 
       const updatedCompletedSets: Record<string, boolean[]> = {
@@ -509,13 +513,80 @@ export default function App() {
 
       if (!wasAllDone && nextCompletion.allSetsDone) {
         launchGuofengConfetti();
-        pushToast(`「${SPLIT_META[activeSplit].label}」全部力量组已落印达成！`, 'success');
+        pushToast(`「${SPLIT_META[activeSplit].label}」全部力量组已达成`, 'success');
       }
     },
     [
       todayDailyState,
       workoutCompletion.allSetsDone,
       activeExercises,
+      updateData,
+      todayDateKey,
+      data.timerPrefs.autoStartOnCheck,
+      data.timerPrefs.defaultSeconds,
+      startRestCountdown,
+      activeSplit,
+      pushToast,
+    ],
+  );
+
+  // One-tap: stamp the next incomplete set across the current workout
+  const handleCheckNextSet = useCallback((): { found: boolean; label: string } => {
+    for (const ex of activeExercises) {
+      const flags = todayDailyState.completedSets[ex.id] ?? [];
+      for (let i = 0; i < ex.sets; i += 1) {
+        if (!flags[i]) {
+          handleToggleSet(ex.id, i, true);
+          return { found: true, label: `${ex.name} 第${i + 1}组` };
+        }
+      }
+    }
+    pushToast('当前力量组已全部完成', 'info');
+    return { found: false, label: '' };
+  }, [activeExercises, todayDailyState.completedSets, handleToggleSet, pushToast]);
+
+  // One-tap: toggle all sets of a single exercise stamped / cleared
+  const handleCompleteExerciseSets = useCallback(
+    (exerciseId: string) => {
+      const target = activeExercises.find((e) => e.id === exerciseId);
+      if (!target) return;
+      const flags = todayDailyState.completedSets[exerciseId] ?? [];
+      const alreadyComplete = flags.slice(0, target.sets).every(Boolean);
+      const nextFlags = Array.from({ length: target.sets }, () => !alreadyComplete);
+      const wasAllDone = workoutCompletion.allSetsDone;
+
+      const nextDailyState = {
+        ...todayDailyState,
+        completedSets: {
+          ...todayDailyState.completedSets,
+          [exerciseId]: nextFlags,
+        },
+      };
+      const nextComp = computeWorkoutCompletion(activeExercises, nextDailyState);
+
+      updateData((prev) => ({
+        ...prev,
+        dailyProgress: {
+          ...prev.dailyProgress,
+          [todayDateKey]: {
+            ...prev.dailyProgress[todayDateKey],
+            [prev.activeSplit]: nextDailyState,
+          },
+        },
+      }));
+
+      if (!alreadyComplete && data.timerPrefs.autoStartOnCheck) {
+        startRestCountdown(data.timerPrefs.defaultSeconds);
+      }
+      if (!wasAllDone && nextComp.allSetsDone) {
+        launchGuofengConfetti();
+        pushToast(`「${SPLIT_META[activeSplit].label}」全部力量组已达成`, 'success');
+      }
+    },
+    [
+      activeExercises,
+      todayDailyState,
+      workoutCompletion.allSetsDone,
       updateData,
       todayDateKey,
       data.timerPrefs.autoStartOnCheck,
@@ -541,7 +612,7 @@ export default function App() {
           },
         };
       });
-      pushToast(existingId ? `已更新动作「${draft.name}」` : `已新增动作「${draft.name}」`, 'success');
+      pushToast(existingId ? `已更新「${draft.name}」` : `已新增「${draft.name}」`, 'success');
     },
     [updateData, pushToast],
   );
@@ -555,7 +626,7 @@ export default function App() {
           [prev.activeSplit]: prev.templates[prev.activeSplit].filter((ex) => ex.id !== exerciseId),
         },
       }));
-      pushToast('已移除该训练动作', 'info');
+      pushToast('已移除动作', 'info');
     },
     [updateData, pushToast],
   );
@@ -580,7 +651,7 @@ export default function App() {
 
       if (!was100 && nextComp.completionPct === 100) {
         launchGuofengConfetti();
-        pushToast('今日力量与有氧收功已全部达成！', 'success');
+        pushToast('今日力量与有氧已全部达成', 'success');
       }
     },
     [
@@ -651,7 +722,7 @@ export default function App() {
     if (token.trim()) {
       void handlePushCloud(ghConfig, token, nextData);
     } else {
-      pushToast(`今日「${SPLIT_META[activeSplit].label}」已归档至本机卷宗`, 'success');
+      pushToast(`今日「${SPLIT_META[activeSplit].label}」已归档`, 'success');
     }
   }, [
     todayDateKey,
@@ -684,7 +755,7 @@ export default function App() {
           },
         ],
       }));
-      pushToast(`已累加「${preset.name}」+${preset.calories} kcal / +${preset.proteinG}g 蛋白`, 'success');
+      pushToast(`+${preset.name} (${preset.calories} kcal / ${preset.proteinG}g)`, 'success');
     },
     [todayDateKey, updateData, pushToast],
   );
@@ -706,7 +777,7 @@ export default function App() {
           },
         ],
       }));
-      pushToast(`已记录「${name}」`, 'success');
+      pushToast(`已录入「${name}」`, 'success');
     },
     [todayDateKey, updateData, pushToast],
   );
@@ -717,7 +788,7 @@ export default function App() {
         ...prev,
         meals: prev.meals.filter((item) => item.id !== mealId),
       }));
-      pushToast('已删除该条饮食记录', 'info');
+      pushToast('已删除饮食记录', 'info');
     },
     [updateData, pushToast],
   );
@@ -741,9 +812,7 @@ export default function App() {
         return { ...prev, weights: nextWeights };
       });
       pushToast(
-        hasToday
-          ? `已更新今日体重为 ${weightKg.toFixed(1)} kg`
-          : `已记录今日体重 ${weightKg.toFixed(1)} kg`,
+        hasToday ? `今日体重已更新 ${weightKg.toFixed(1)} kg` : `已记录 ${weightKg.toFixed(1)} kg`,
         'success',
       );
     },
@@ -756,19 +825,18 @@ export default function App() {
         ...prev,
         weights: prev.weights.filter((w) => w.id !== weightId),
       }));
-      pushToast('已删除该条体重记录', 'info');
+      pushToast('已删除体重记录', 'info');
     },
     [updateData, pushToast],
   );
 
-  // Archive, Profile & Cloud config handlers
   const handleDeleteHistory = useCallback(
     (recordId: string) => {
       updateData((prev) => ({
         ...prev,
         workoutHistory: prev.workoutHistory.filter((item) => item.id !== recordId),
       }));
-      pushToast('已删除该条训练卷宗', 'info');
+      pushToast('已删除卷宗', 'info');
     },
     [updateData, pushToast],
   );
@@ -776,7 +844,7 @@ export default function App() {
   const handleSaveProfile = useCallback(
     (nextProfile: UserProfile) => {
       updateData((prev) => ({ ...prev, profile: nextProfile }));
-      pushToast('个人基线与热量/蛋白目标已更新', 'success');
+      pushToast('基线已更新', 'success');
     },
     [updateData, pushToast],
   );
@@ -800,7 +868,7 @@ export default function App() {
 
   const handleExportJson = useCallback(() => {
     const filename = exportFitnessDataAsJson(data);
-    pushToast(`已导出备份文件 ${filename}`, 'success');
+    pushToast(`已导出 ${filename}`, 'success');
   }, [data, pushToast]);
 
   const handleImportData = useCallback(
@@ -812,12 +880,372 @@ export default function App() {
       setData(next);
       saveLocalFitnessData(next);
       setSyncStatus(token.trim() ? 'dirty' : 'local');
-      pushToast('备份数据已导入本地', 'success');
+      pushToast('备份已导入', 'success');
     },
     [token, pushToast],
   );
 
-  // Render startup lock screen when locked
+  // Ref-backed Agent Bridge (mounts cleanly once while reading live state/handlers)
+  const agentRuntimeRef = useRef({
+    clock,
+    isLocked,
+    token,
+    syncStatus,
+    activeTab,
+    activeSplit,
+    activeExercises,
+    todayDailyState,
+    workoutCompletion,
+    todayCalories,
+    todayProteinG,
+    todayMeals,
+    latestWeight,
+    data,
+    setActiveTab,
+    handleSwitchSplit,
+    handleCheckNextSet,
+    handleToggleSet,
+    handleCompleteExerciseSets,
+    handleAdjustWeight,
+    handleSaveExercise,
+    handleDeleteExercise,
+    handleUpdateCardio,
+    handleSaveTodayWorkout,
+    handleQuickAddMeal,
+    handleAddCustomMeal,
+    handleAddWeight,
+    handleSaveProfile,
+    startRestCountdown,
+    handleToggleTimerRun,
+    handleResetTimer,
+    handlePushCloud,
+    handlePullCloud,
+    timerRunning,
+  });
+
+  agentRuntimeRef.current = {
+    clock,
+    isLocked,
+    token,
+    syncStatus,
+    activeTab,
+    activeSplit,
+    activeExercises,
+    todayDailyState,
+    workoutCompletion,
+    todayCalories,
+    todayProteinG,
+    todayMeals,
+    latestWeight,
+    data,
+    setActiveTab,
+    handleSwitchSplit,
+    handleCheckNextSet,
+    handleToggleSet,
+    handleCompleteExerciseSets,
+    handleAdjustWeight,
+    handleSaveExercise,
+    handleDeleteExercise,
+    handleUpdateCardio,
+    handleSaveTodayWorkout,
+    handleQuickAddMeal,
+    handleAddCustomMeal,
+    handleAddWeight,
+    handleSaveProfile,
+    startRestCountdown,
+    handleToggleTimerRun,
+    handleResetTimer,
+    handlePushCloud,
+    handlePullCloud,
+    timerRunning,
+  };
+
+  useEffect(() => {
+    if (!ghConfig.agentEnabled) return;
+
+    const findExercise = (idOrName: string): ExerciseItem | undefined => {
+      const q = idOrName.trim();
+      return agentRuntimeRef.current.activeExercises.find(
+        (ex) => ex.id === q || ex.name === q || ex.name.includes(q),
+      );
+    };
+
+    const ensureUnlocked = (): { ok: false; message: string } | null => {
+      if (agentRuntimeRef.current.isLocked) {
+        return { ok: false, message: '应用处于锁屏状态，请先解锁或进入本地模式。' };
+      }
+      return null;
+    };
+
+    const bridge: FitnessAgentBridge = {
+      version: '1.0.0',
+      getCapabilities: () => ({
+        version: '1.0.0',
+        timezone: 'Asia/Shanghai',
+        tools: AGENT_TOOL_DESCRIPTORS,
+      }),
+      getSummary: () => {
+        const r = agentRuntimeRef.current;
+        return {
+          beijingDate: r.clock.dateKey,
+          beijingTime: r.clock.timeStr,
+          timezone: 'Asia/Shanghai',
+          locked: r.isLocked,
+          cloudConnected: Boolean(r.token.trim()),
+          syncStatus: r.syncStatus,
+          activeTab: r.activeTab,
+          activeSplit: r.activeSplit,
+          completionPct: r.workoutCompletion.completionPct,
+          completedSets: r.workoutCompletion.completedSets,
+          targetSets: r.workoutCompletion.targetSets,
+          totalVolumeKg: r.workoutCompletion.totalVolumeKg,
+          cardio: r.todayDailyState.cardio,
+          todayCalories: r.todayCalories,
+          todayProteinG: r.todayProteinG,
+          profile: r.data.profile,
+          latestWeightKg: r.latestWeight?.weightKg ?? null,
+          exercises: r.activeExercises.map((ex) => ({
+            ...ex,
+            completedSets: (r.todayDailyState.completedSets[ex.id] ?? []).filter(Boolean).length,
+          })),
+          todayMealsCount: r.todayMeals.length,
+          historyCount: r.data.workoutHistory.length,
+        };
+      },
+      navigate: (tab) => {
+        const blocked = ensureUnlocked();
+        if (blocked) return blocked;
+        agentRuntimeRef.current.setActiveTab(tab);
+        return { ok: true, message: `已切换至 ${tab}` };
+      },
+      switchSplit: (split) => {
+        const blocked = ensureUnlocked();
+        if (blocked) return blocked;
+        agentRuntimeRef.current.handleSwitchSplit(split);
+        return { ok: true, message: `已切换至 ${SPLIT_META[split].label}` };
+      },
+      checkNextSet: () => {
+        const blocked = ensureUnlocked();
+        if (blocked) return blocked;
+        const res = agentRuntimeRef.current.handleCheckNextSet();
+        return {
+          ok: res.found,
+          message: res.found ? `已落印 ${res.label}` : '当前力量组已全部完成',
+        };
+      },
+      checkSet: (exerciseIdOrName, setIndex, checked) => {
+        const blocked = ensureUnlocked();
+        if (blocked) return blocked;
+        const ex = findExercise(exerciseIdOrName);
+        if (!ex) return { ok: false, message: `未找到动作：${exerciseIdOrName}` };
+        const flags = agentRuntimeRef.current.todayDailyState.completedSets[ex.id] ?? [];
+        const idx =
+          typeof setIndex === 'number'
+            ? setIndex
+            : flags.findIndex((f) => !f);
+        if (idx < 0 || idx >= ex.sets) {
+          return { ok: false, message: `组序号无效或已全部完成：${ex.name}` };
+        }
+        agentRuntimeRef.current.handleToggleSet(ex.id, idx, checked);
+        return { ok: true, message: `已更新 ${ex.name} 第 ${idx + 1} 组` };
+      },
+      completeAllSets: (exerciseIdOrName) => {
+        const blocked = ensureUnlocked();
+        if (blocked) return blocked;
+        if (exerciseIdOrName) {
+          const ex = findExercise(exerciseIdOrName);
+          if (!ex) return { ok: false, message: `未找到动作：${exerciseIdOrName}` };
+          agentRuntimeRef.current.handleCompleteExerciseSets(ex.id);
+          return { ok: true, message: `已切换 ${ex.name} 全组状态` };
+        }
+        for (const ex of agentRuntimeRef.current.activeExercises) {
+          const flags = agentRuntimeRef.current.todayDailyState.completedSets[ex.id] ?? [];
+          if (!flags.slice(0, ex.sets).every(Boolean)) {
+            agentRuntimeRef.current.handleCompleteExerciseSets(ex.id);
+          }
+        }
+        return { ok: true, message: '已完成当前训练日全部动作组' };
+      },
+      adjustWeight: (exerciseIdOrName, deltaKg) => {
+        const blocked = ensureUnlocked();
+        if (blocked) return blocked;
+        const ex = findExercise(exerciseIdOrName);
+        if (!ex) return { ok: false, message: `未找到动作：${exerciseIdOrName}` };
+        agentRuntimeRef.current.handleAdjustWeight(ex.id, deltaKg);
+        return { ok: true, message: `${ex.name} 负重调整 ${deltaKg > 0 ? `+${deltaKg}` : deltaKg} kg` };
+      },
+      addExercise: (draft) => {
+        const blocked = ensureUnlocked();
+        if (blocked) return blocked;
+        if (!draft.name?.trim()) return { ok: false, message: '动作名称不能为空' };
+        agentRuntimeRef.current.handleSaveExercise(draft);
+        return { ok: true, message: `已新增动作「${draft.name}」` };
+      },
+      deleteExercise: (exerciseIdOrName) => {
+        const blocked = ensureUnlocked();
+        if (blocked) return blocked;
+        const ex = findExercise(exerciseIdOrName);
+        if (!ex) return { ok: false, message: `未找到动作：${exerciseIdOrName}` };
+        agentRuntimeRef.current.handleDeleteExercise(ex.id);
+        return { ok: true, message: `已移除「${ex.name}」` };
+      },
+      setCardio: (patch) => {
+        const blocked = ensureUnlocked();
+        if (blocked) return blocked;
+        agentRuntimeRef.current.handleUpdateCardio(patch);
+        return { ok: true, message: '已更新有氧收功状态' };
+      },
+      saveWorkout: () => {
+        const blocked = ensureUnlocked();
+        if (blocked) return blocked;
+        agentRuntimeRef.current.handleSaveTodayWorkout();
+        return { ok: true, message: '已保存今日训练至卷宗' };
+      },
+      quickAddMeal: (presetIdOrName) => {
+        const blocked = ensureUnlocked();
+        if (blocked) return blocked;
+        const q = presetIdOrName.trim();
+        const preset = PRESET_MEALS.find(
+          (item) => item.id === q || item.name === q || item.name.includes(q),
+        );
+        if (!preset) return { ok: false, message: `未匹配常用餐：${presetIdOrName}` };
+        agentRuntimeRef.current.handleQuickAddMeal(preset);
+        return { ok: true, message: `已累加 ${preset.name}` };
+      },
+      addMeal: ({ name, calories, proteinG }) => {
+        const blocked = ensureUnlocked();
+        if (blocked) return blocked;
+        if (!name?.trim()) return { ok: false, message: '食物名称不能为空' };
+        agentRuntimeRef.current.handleAddCustomMeal(name.trim(), calories, proteinG);
+        return { ok: true, message: `已录入 ${name}` };
+      },
+      logWeight: (weightKg, note) => {
+        const blocked = ensureUnlocked();
+        if (blocked) return blocked;
+        if (!Number.isFinite(weightKg) || weightKg < 30 || weightKg > 250) {
+          return { ok: false, message: '体重需在 30–250 kg' };
+        }
+        agentRuntimeRef.current.handleAddWeight(Math.round(weightKg * 10) / 10, note);
+        return { ok: true, message: `已记录体重 ${weightKg.toFixed(1)} kg` };
+      },
+      updateProfile: (patch) => {
+        const blocked = ensureUnlocked();
+        if (blocked) return blocked;
+        agentRuntimeRef.current.handleSaveProfile({
+          ...agentRuntimeRef.current.data.profile,
+          ...patch,
+        });
+        return { ok: true, message: '已更新个人基线' };
+      },
+      startTimer: (seconds) => {
+        const blocked = ensureUnlocked();
+        if (blocked) return blocked;
+        const dur =
+          typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0
+            ? Math.round(seconds)
+            : agentRuntimeRef.current.data.timerPrefs.defaultSeconds;
+        agentRuntimeRef.current.startRestCountdown(dur);
+        return { ok: true, message: `已启动 ${dur}s 调息计时` };
+      },
+      pauseTimer: () => {
+        const blocked = ensureUnlocked();
+        if (blocked) return blocked;
+        if (agentRuntimeRef.current.timerRunning) {
+          agentRuntimeRef.current.handleToggleTimerRun();
+        }
+        return { ok: true, message: '已暂停计时' };
+      },
+      resetTimer: () => {
+        const blocked = ensureUnlocked();
+        if (blocked) return blocked;
+        agentRuntimeRef.current.handleResetTimer();
+        return { ok: true, message: '已重置计时' };
+      },
+      syncNow: async () => {
+        const blocked = ensureUnlocked();
+        if (blocked) return blocked;
+        const r = agentRuntimeRef.current;
+        if (!r.token.trim()) return { ok: false, message: '当前为本地模式，未配置云端 PAT' };
+        const ok =
+          r.syncStatus === 'dirty' || r.syncStatus === 'error'
+            ? await r.handlePushCloud()
+            : await r.handlePullCloud();
+        return { ok, message: ok ? '云端同步完成' : '云端同步失败' };
+      },
+      exportData: () => structuredClone(agentRuntimeRef.current.data),
+    };
+
+    return mountAgentBridge(bridge);
+  }, [ghConfig.agentEnabled]);
+
+  // Execute one-shot URL deep-link action once unlocked (for iOS Shortcuts / Agent links)
+  const consumedUrlActionRef = useRef(false);
+  useEffect(() => {
+    if (isLocked || !ghConfig.agentEnabled || consumedUrlActionRef.current) return;
+    const action = parseAgentUrlAction(window.location.search);
+    if (!action) return;
+    consumedUrlActionRef.current = true;
+
+    // Strip query string immediately so refresh never replays the action
+    const cleanUrl = `${window.location.pathname}${window.location.hash}`;
+    window.history.replaceState(null, '', cleanUrl);
+
+    switch (action.kind) {
+      case 'preset': {
+        const preset = PRESET_MEALS.find(
+          (item) =>
+            item.id === action.meal ||
+            item.name === action.meal ||
+            item.name.includes(action.meal),
+        );
+        if (preset) {
+          setActiveTab('nutrition');
+          handleQuickAddMeal(preset);
+        } else {
+          pushToast(`未匹配常用餐：${action.meal}`, 'warning');
+        }
+        break;
+      }
+      case 'meal':
+        setActiveTab('nutrition');
+        handleAddCustomMeal(action.name, action.calories, action.proteinG);
+        break;
+      case 'weight':
+        setActiveTab('nutrition');
+        handleAddWeight(action.weightKg, action.note);
+        break;
+      case 'split':
+        setActiveTab('workout');
+        handleSwitchSplit(action.split);
+        break;
+      case 'tab':
+        setActiveTab(action.tab);
+        break;
+      case 'next-set':
+        setActiveTab('workout');
+        handleCheckNextSet();
+        break;
+      case 'save-workout':
+        setActiveTab('workout');
+        handleSaveTodayWorkout();
+        break;
+      case 'sync':
+        handleTopBarSync();
+        break;
+    }
+  }, [
+    isLocked,
+    ghConfig.agentEnabled,
+    handleQuickAddMeal,
+    handleAddCustomMeal,
+    handleAddWeight,
+    handleSwitchSplit,
+    handleCheckNextSet,
+    handleSaveTodayWorkout,
+    handleTopBarSync,
+    pushToast,
+  ]);
+
   if (isLocked) {
     return (
       <>
@@ -844,7 +1272,7 @@ export default function App() {
     <div className="relative flex min-h-dvh flex-col">
       <InkLandscapeBackdrop />
 
-      {/* Minimal TopBar: Seal + Live Beijing Clock + Sync Pill + Sync/Lock Buttons */}
+      {/* Minimal TopBar */}
       <TopBar
         clock={clock}
         syncStatus={syncStatus}
@@ -870,6 +1298,7 @@ export default function App() {
               <button
                 key={key}
                 type="button"
+                data-agent-nav={key}
                 aria-current={active ? 'page' : undefined}
                 onClick={() => setActiveTab(key)}
                 className={`relative min-h-10 rounded-lg px-4 text-sm font-medium transition-colors ${
@@ -914,7 +1343,11 @@ export default function App() {
             }}
             onSwitchSplit={handleSwitchSplit}
             onAdjustWeight={handleAdjustWeight}
-            onToggleSet={handleToggleSet}
+            onToggleSet={(exId, idx) => handleToggleSet(exId, idx)}
+            onCheckNextSet={() => {
+              handleCheckNextSet();
+            }}
+            onCompleteExerciseSets={handleCompleteExerciseSets}
             onSaveExercise={handleSaveExercise}
             onDeleteExercise={handleDeleteExercise}
             onUpdateCardio={handleUpdateCardio}
@@ -977,6 +1410,7 @@ export default function App() {
               <button
                 key={key}
                 type="button"
+                data-agent-nav={key}
                 aria-current={active ? 'page' : undefined}
                 onClick={() => setActiveTab(key)}
                 className={`relative flex min-h-12 items-center justify-center text-sm font-medium transition-colors focus-visible:outline-offset-[-3px] ${
@@ -996,7 +1430,6 @@ export default function App() {
         </div>
       </nav>
 
-      {/* Profile Baseline Modal */}
       <ProfileModal
         open={profileModalOpen}
         profile={data.profile}
@@ -1004,7 +1437,6 @@ export default function App() {
         onClose={() => setProfileModalOpen(false)}
       />
 
-      {/* Accessible Non-Blocking Toast Region */}
       <ToastRegion
         toasts={toasts}
         onDismiss={dismissToast}

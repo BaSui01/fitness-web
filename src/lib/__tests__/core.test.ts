@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { buildAgentHandoffPrompt, parseAgentUrlAction } from '../agentBridge';
 import { decodeBase64ToUtf8, encodeUtf8ToBase64 } from '../base64';
 import {
   getBeijingClockDisplay,
@@ -169,5 +170,48 @@ describe('GitHub Contents API Sync Robustness', () => {
     ).rejects.toSatisfy(
       (err: unknown) => err instanceof GitHubApiError && err.code === 'UNAUTHORIZED',
     );
+  });
+});
+
+describe('Agent URL Action Protocol & Handoff Prompt', () => {
+  it('parses valid preset, meal, weight, split, and quick actions cleanly', () => {
+    expect(parseAgentUrlAction('?action=preset&meal=%E6%B0%B4%E7%85%AE%E8%9B%8B%C3%972')).toEqual({
+      kind: 'preset',
+      meal: '水煮蛋×2',
+    });
+    expect(parseAgentUrlAction('?action=meal&name=豆浆&kcal=120&protein=8.5')).toEqual({
+      kind: 'meal',
+      name: '豆浆',
+      calories: 120,
+      proteinG: 8.5,
+    });
+    expect(parseAgentUrlAction('?action=weight&kg=68.25&note=晨起')).toEqual({
+      kind: 'weight',
+      weightKg: 68.3,
+      note: '晨起',
+    });
+    expect(parseAgentUrlAction('?action=split&split=lower')).toEqual({
+      kind: 'split',
+      split: 'lower',
+    });
+    expect(parseAgentUrlAction('?action=next-set')).toEqual({ kind: 'next-set' });
+    expect(parseAgentUrlAction('?action=sync')).toEqual({ kind: 'sync' });
+  });
+
+  it('rejects out-of-range weights and unknown actions safely', () => {
+    expect(parseAgentUrlAction('?action=weight&kg=999')).toBeNull();
+    expect(parseAgentUrlAction('?action=unknown')).toBeNull();
+    expect(parseAgentUrlAction('')).toBeNull();
+  });
+
+  it('generates concise Agent handoff instructions with repo and agent.json', () => {
+    const prompt = buildAgentHandoffPrompt(
+      DEFAULT_GITHUB_CONFIG,
+      'https://basui01.github.io/fitness-web/?action=sync',
+    );
+    expect(prompt).toContain('https://basui01.github.io/fitness-web/agent.json');
+    expect(prompt).toContain('BaSui01/fitness-data');
+    expect(prompt).toContain('window.fitnessAgent');
+    expect(prompt).toContain('Asia/Shanghai');
   });
 });

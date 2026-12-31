@@ -30,6 +30,15 @@ export function LockScreen({
   const [path, setPath] = useState(config.path);
   const [localError, setLocalError] = useState<string | null>(null);
 
+  const buildNextConfig = (): GitHubSyncConfig => ({
+    ...config,
+    owner: owner.trim() || 'BaSui01',
+    repo: repo.trim() || 'fitness-data',
+    branch: branch.trim() || 'main',
+    path: path.trim() || 'fitness-data.json',
+    rememberToken,
+  });
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const trimmed = token.trim();
@@ -38,13 +47,22 @@ export function LockScreen({
       return;
     }
     setLocalError(null);
-    await onUnlockWithToken(trimmed, {
-      owner: owner.trim() || 'BaSui01',
-      repo: repo.trim() || 'fitness-data',
-      branch: branch.trim() || 'main',
-      path: path.trim() || 'fitness-data.json',
-      rememberToken,
-    });
+    await onUnlockWithToken(trimmed, buildNextConfig());
+  };
+
+  const handlePasteAndUnlock = async () => {
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (!text) {
+        setLocalError('剪贴板为空，请先复制 PAT 令牌。');
+        return;
+      }
+      setToken(text);
+      setLocalError(null);
+      await onUnlockWithToken(text, buildNextConfig());
+    } catch {
+      setLocalError('无法读取剪贴板，请直接粘贴至输入框。');
+    }
   };
 
   const displayError = localError ?? errorMessage;
@@ -203,18 +221,31 @@ export function LockScreen({
           )}
 
           <div className="space-y-2 pt-1">
-            <button
-              type="submit"
-              disabled={isBusy}
-              className="seal-carved inline-flex min-h-12 w-full items-center justify-center rounded-xl px-4 text-sm font-semibold transition-opacity hover:opacity-95 active:scale-[0.99] disabled:opacity-60"
-            >
-              {isBusy ? '同步中…' : '解锁并同步'}
-            </button>
+            <div className="grid grid-cols-5 gap-2">
+              <button
+                type="submit"
+                disabled={isBusy}
+                data-agent-action="unlock-cloud"
+                className="seal-carved col-span-3 inline-flex min-h-12 items-center justify-center rounded-xl px-3 text-sm font-semibold transition-opacity hover:opacity-95 active:scale-[0.99] disabled:opacity-60"
+              >
+                {isBusy ? '同步中…' : '解锁并同步'}
+              </button>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={handlePasteAndUnlock}
+                data-agent-action="paste-unlock"
+                className="col-span-2 inline-flex min-h-12 items-center justify-center rounded-xl border border-[var(--indigo)]/35 bg-[var(--indigo-soft)] px-3 text-xs font-semibold text-[var(--indigo)] transition-colors hover:bg-[var(--indigo)] hover:text-[#FBF8F1] active:scale-[0.99] disabled:opacity-60"
+              >
+                粘贴解锁
+              </button>
+            </div>
 
             <button
               type="button"
               disabled={isBusy}
               onClick={onEnterLocalMode}
+              data-agent-action="unlock-local"
               className="inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-[var(--ink-border-strong)] bg-[var(--paper-card)] px-4 text-sm font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--paper-subtle)] hover:text-[var(--ink-primary)] disabled:opacity-60"
             >
               本地模式进入

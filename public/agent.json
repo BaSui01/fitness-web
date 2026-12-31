@@ -1,0 +1,46 @@
+{
+  "name": "fitness-web",
+  "version": "1.0.0",
+  "timezone": "Asia/Shanghai",
+  "storage": {
+    "provider": "github-contents-api",
+    "defaultOwner": "BaSui01",
+    "defaultRepo": "fitness-data",
+    "defaultBranch": "main",
+    "defaultPath": "fitness-data.json",
+    "encoding": "utf8-base64"
+  },
+  "browserBridge": {
+    "global": "window.fitnessAgent",
+    "webmcp": "navigator.modelContext",
+    "readyEvent": "fitness:agent-ready",
+    "tools": [
+      "fitness_get_summary",
+      "fitness_check_next_set",
+      "fitness_adjust_weight",
+      "fitness_switch_split",
+      "fitness_add_meal",
+      "fitness_quick_add_meal",
+      "fitness_log_weight",
+      "fitness_save_workout",
+      "fitness_sync_now"
+    ]
+  },
+  "urlActions": [
+    { "action": "preset", "params": ["meal"] },
+    { "action": "meal", "params": ["name", "kcal", "protein"] },
+    { "action": "weight", "params": ["kg", "note"] },
+    { "action": "split", "params": ["split"] },
+    { "action": "tab", "params": ["tab"] },
+    { "action": "next-set", "params": [] },
+    { "action": "save-workout", "params": [] },
+    { "action": "sync", "params": [] }
+  ],
+  "presetMeals": [
+    { "id": "meal-eggs", "name": "水煮蛋×2", "calories": 145, "proteinG": 13 },
+    { "id": "meal-whey", "name": "乳清蛋白粉 1 勺", "calories": 120, "proteinG": 24 },
+    { "id": "meal-chicken-leg", "name": "去皮鸡腿饭", "calories": 560, "proteinG": 38 },
+    { "id": "meal-chicken-steak", "name": "煎鸡排+米饭", "calories": 590, "proteinG": 44 },
+    { "id": "meal-steak-pasta", "name": "牛排意面", "calories": 640, "proteinG": 42 }
+  ]
+}

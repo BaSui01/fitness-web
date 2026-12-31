@@ -36,7 +36,7 @@ export function NutritionWeightView({
 
   const latestWeight = weights.at(-1) ?? null;
   const [weightInput, setWeightInput] = useState(
-    latestWeight ? latestWeight.weightKg.toFixed(1) : '',
+    latestWeight ? latestWeight.weightKg.toFixed(1) : '68.0',
   );
   const [weightNote, setWeightNote] = useState('');
   const [weightError, setWeightError] = useState<string | null>(null);
@@ -84,6 +84,14 @@ export function NutritionWeightView({
     setMealCalories('');
     setMealProtein('');
     setMealError(null);
+  };
+
+  const stepWeight = (delta: number) => {
+    const base = Number(weightInput);
+    const current = Number.isFinite(base) && base > 0 ? base : (latestWeight?.weightKg ?? 68);
+    const next = Math.min(250, Math.max(30, Math.round((current + delta) * 10) / 10));
+    setWeightInput(next.toFixed(1));
+    if (weightError) setWeightError(null);
   };
 
   const handleWeightSubmit = (e: FormEvent) => {
@@ -174,6 +182,7 @@ export function NutritionWeightView({
             <button
               key={preset.id}
               type="button"
+              data-agent-preset={preset.id}
               onClick={() => onQuickAddMeal(preset)}
               className="flex min-h-14 flex-col justify-center rounded-xl border border-[var(--ink-border-strong)] bg-[var(--paper-card)] px-3 py-2 text-left transition-all hover:border-[var(--malachite)]/45 hover:bg-[var(--paper-hover)] active:scale-[0.97]"
             >
@@ -248,6 +257,7 @@ export function NutritionWeightView({
             <div className="flex items-end sm:col-span-2">
               <button
                 type="submit"
+                data-agent-action="add-custom-meal"
                 className="seal-carved h-11 w-full rounded-xl px-3 text-sm font-medium transition-opacity hover:opacity-95"
               >
                 录入
@@ -303,27 +313,45 @@ export function NutritionWeightView({
       {/* Weight Entry & Trend Chart */}
       <section aria-label="体重与趋势图" className="xuan-card px-3.5 py-3.5 sm:px-4">
         <form onSubmit={handleWeightSubmit} className="mb-3.5 grid grid-cols-1 gap-2 sm:grid-cols-12">
-          <div className="sm:col-span-4">
+          <div className="sm:col-span-5">
             <label htmlFor="weight-kg-input" className="mb-1 block text-[11px] text-[var(--ink-muted)]">
               体重 (kg)
             </label>
-            <input
-              id="weight-kg-input"
-              type="number"
-              inputMode="decimal"
-              min={30}
-              max={250}
-              step={0.1}
-              value={weightInput}
-              onChange={(e) => {
-                setWeightInput(e.target.value);
-                if (weightError) setWeightError(null);
-              }}
-              placeholder="68.5"
-              className="xuan-input font-num h-11 w-full px-3 text-sm font-medium"
-            />
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => stepWeight(-0.1)}
+                aria-label="体重减 0.1 kg"
+                className="font-num min-h-11 shrink-0 rounded-xl border border-[var(--ink-border-strong)] bg-[var(--paper-card)] px-2.5 text-xs font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--paper-subtle)] active:scale-95"
+              >
+                −0.1
+              </button>
+              <input
+                id="weight-kg-input"
+                type="number"
+                inputMode="decimal"
+                min={30}
+                max={250}
+                step={0.1}
+                value={weightInput}
+                onChange={(e) => {
+                  setWeightInput(e.target.value);
+                  if (weightError) setWeightError(null);
+                }}
+                placeholder="68.0"
+                className="xuan-input font-num h-11 min-w-0 flex-1 px-3 text-center text-sm font-semibold"
+              />
+              <button
+                type="button"
+                onClick={() => stepWeight(0.1)}
+                aria-label="体重加 0.1 kg"
+                className="font-num min-h-11 shrink-0 rounded-xl border border-[var(--ink-border-strong)] bg-[var(--paper-card)] px-2.5 text-xs font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--paper-subtle)] active:scale-95"
+              >
+                +0.1
+              </button>
+            </div>
           </div>
-          <div className="sm:col-span-5">
+          <div className="sm:col-span-4">
             <label htmlFor="weight-note-input" className="mb-1 block text-[11px] text-[var(--ink-muted)]">
               备注
             </label>
@@ -340,6 +368,7 @@ export function NutritionWeightView({
           <div className="flex items-end sm:col-span-3">
             <button
               type="submit"
+              data-agent-action="log-weight"
               className="h-11 w-full rounded-xl bg-[var(--indigo)] px-4 text-sm font-medium text-[#FBF8F1] transition-colors hover:bg-[var(--indigo-deep)]"
             >
               记录体重

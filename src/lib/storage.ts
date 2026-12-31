@@ -54,6 +54,8 @@ export function loadGitHubConfig(): GitHubSyncConfig {
           ? parsed.path.trim()
           : DEFAULT_GITHUB_CONFIG.path,
       rememberToken: Boolean(parsed.rememberToken),
+      autoSync: typeof parsed.autoSync === 'boolean' ? parsed.autoSync : true,
+      agentEnabled: typeof parsed.agentEnabled === 'boolean' ? parsed.agentEnabled : true,
     };
   } catch {
     return { ...DEFAULT_GITHUB_CONFIG };
